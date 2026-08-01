@@ -45,6 +45,13 @@ interface OpenArrow {
   magnitudeFraction: number
 }
 
+interface ForceLabel {
+  sprite: THREE.Sprite
+  texture: THREE.CanvasTexture
+  pixelWidth: number
+  pixelHeight: number
+}
+
 interface CurrentFlow {
   curves: readonly [THREE.CurvePath<THREE.Vector3>, THREE.CurvePath<THREE.Vector3>]
   particles: readonly [THREE.InstancedMesh, THREE.InstancedMesh]
@@ -75,6 +82,9 @@ export const SCENE_UNITS_PER_METER = 80
 const FORCE_ARROW_MAX_LENGTH = 0.92
 const FORCE_ARROW_MIN_VISIBLE_LENGTH = 0.08
 const FORCE_ARROW_RADIUS_PX = 1.5
+const FORCE_LABEL_FONT_PX = 9.5
+const FORCE_LABEL_HEIGHT_PX = 15
+const FORCE_LABEL_OFFSET_PX = 22
 const Y_AXIS = new THREE.Vector3(0, 1, 0)
 
 interface ViewBounds {
@@ -240,6 +250,46 @@ function createForceArrow(): OpenArrow {
   const group = new THREE.Group()
   group.add(shaft, ...head)
   return { group, shaft, head, length: 0, direction: 1, magnitudeFraction: 0 }
+}
+
+function createForceLabel(): ForceLabel {
+  const pixelRatio = 4
+  const label = 'drive force'
+  const measureCanvas = document.createElement('canvas')
+  const measureContext = measureCanvas.getContext('2d')
+  const font = `500 ${FORCE_LABEL_FONT_PX}px Inter, ui-sans-serif, system-ui, sans-serif`
+  if (measureContext) measureContext.font = font
+  const pixelWidth = Math.ceil(measureContext?.measureText(label).width ?? 48) + 6
+  const canvas = document.createElement('canvas')
+  canvas.width = pixelWidth * pixelRatio
+  canvas.height = FORCE_LABEL_HEIGHT_PX * pixelRatio
+  const context = canvas.getContext('2d')
+  if (context) {
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+    context.font = font
+    context.textAlign = 'center'
+    context.textBaseline = 'middle'
+    context.lineJoin = 'round'
+    context.strokeStyle = '#f8f8f8'
+    context.lineWidth = 1.5
+    context.strokeText(label, pixelWidth / 2, FORCE_LABEL_HEIGHT_PX / 2)
+    context.fillStyle = '#202020'
+    context.fillText(label, pixelWidth / 2, FORCE_LABEL_HEIGHT_PX / 2)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.generateMipmaps = false
+  texture.minFilter = THREE.LinearFilter
+  texture.magFilter = THREE.LinearFilter
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  }))
+  sprite.renderOrder = 30
+  return { sprite, texture, pixelWidth, pixelHeight: FORCE_LABEL_HEIGHT_PX }
 }
 
 function updateForceArrow(
@@ -657,7 +707,9 @@ function disposeScene(scene: THREE.Scene): void {
   const geometries = new Set<THREE.BufferGeometry>()
   const materials = new Set<THREE.Material>()
   scene.traverse((object) => {
-    if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.LineSegments) {
+    if (object instanceof THREE.Sprite) {
+      materials.add(object.material)
+    } else if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.LineSegments) {
       geometries.add(object.geometry)
       const objectMaterials = Array.isArray(object.material) ? object.material : [object.material]
       objectMaterials.forEach((entry) => materials.add(entry))
@@ -681,7 +733,6 @@ export function MechanismScene({
   liveOutputRef,
 }: MechanismSceneProps) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const forceLabelRef = useRef<HTMLDivElement>(null)
   const latestRef = useRef({ displacementM, forceN, forcePeakN, currentA, representation, running, showLraCurrent, showDriveForce, motionScale, liveOutputRef })
   const cameraViewRef = useRef<CameraView>(cameraView)
   const [webglUnavailable, setWebglUnavailable] = useState(false)
@@ -749,7 +800,8 @@ export function MechanismScene({
     const simple = createSimpleRepresentation(palette)
     const minimal = createMinimalRepresentation(palette)
     const planarLra = createPlanarLraRepresentation(palette)
-    scene.add(simple.group, minimal.group, planarLra.group)
+    const forceLabel = createForceLabel()
+    scene.add(simple.group, minimal.group, planarLra.group, forceLabel.sprite)
 
     const orbitControls = new OrbitControls(perspectiveCamera, renderer.domElement)
     orbitControls.enableDamping = true
@@ -857,7 +909,7 @@ export function MechanismScene({
     resize()
 
     let animationFrame = 0
-    const forceLabelWorld = new THREE.Vector3()
+    const forceLabelUp = new THREE.Vector3()
     let previousRenderTimeMs = performance.now()
 
     const updateRepresentation = (
@@ -947,7 +999,6 @@ export function MechanismScene({
       updateRepresentation(simple, displayedDisplacement, displayedForce, latest.forcePeakN, displayedCurrent, elapsedS, latest.running, false, cameraViewRef.current, forceArrowRadius, latest.showDriveForce)
       updateRepresentation(minimal, displayedDisplacement, displayedForce, latest.forcePeakN, displayedCurrent, elapsedS, latest.running, false, cameraViewRef.current, forceArrowRadius, latest.showDriveForce)
       updateRepresentation(planarLra, displayedDisplacement, displayedForce, latest.forcePeakN, displayedCurrent, elapsedS, latest.running, latest.showLraCurrent, cameraViewRef.current, forceArrowRadius, latest.showDriveForce)
-      const forceLabel = forceLabelRef.current
       host.dataset.forceArrowDirection = activeMechanism.forceArrow.group.visible
         ? String(activeMechanism.forceArrow.direction)
         : '0'
@@ -956,20 +1007,25 @@ export function MechanismScene({
       host.dataset.forceArrowShaftScale = activeMechanism.forceArrow.shaft.scale.y.toFixed(6)
       host.dataset.forceArrowRadius = forceArrowRadius.toFixed(6)
       host.dataset.forceArrowVisible = String(activeMechanism.forceArrow.group.visible)
+      host.dataset.forceLabelVisible = String(latest.showDriveForce)
       host.dataset.currentFlowColor = '#75d5ff'
-      if (forceLabel) {
-        forceLabel.style.opacity = activeMechanism.forceArrow.group.visible ? '1' : '0'
-        if (activeMechanism.forceArrow.group.visible) {
-          forceLabelWorld
-            .set(
-              activeMechanism.forceArrowCenterX,
-              cameraViewRef.current === 'top' ? activeMechanism.forceArrowTopDepthY + 0.14 : 0,
-              activeMechanism.forceArrowHeightZ + (cameraViewRef.current === 'top' ? 0 : 0.14),
-            )
-            .project(activeCamera)
-          forceLabel.style.left = `${(forceLabelWorld.x * 0.5 + 0.5) * host.clientWidth}px`
-          forceLabel.style.top = `${(-forceLabelWorld.y * 0.5 + 0.5) * host.clientHeight}px`
-        }
+      forceLabel.sprite.visible = latest.showDriveForce
+      if (forceLabel.sprite.visible) {
+        const labelUnitsPerPixel = worldRadiusForPixels(
+          activeCamera,
+          forceArrowPosition,
+          host.clientHeight,
+          1,
+        )
+        forceLabelUp.copy(activeCamera.up).normalize()
+        forceLabel.sprite.position
+          .copy(forceArrowPosition)
+          .addScaledVector(forceLabelUp, labelUnitsPerPixel * FORCE_LABEL_OFFSET_PX)
+        forceLabel.sprite.scale.set(
+          forceLabel.pixelWidth * labelUnitsPerPixel,
+          forceLabel.pixelHeight * labelUnitsPerPixel,
+          1,
+        )
       }
 
       renderer.render(scene, activeCamera)
@@ -981,6 +1037,7 @@ export function MechanismScene({
       cancelAnimationFrame(animationFrame)
       resizeObserver.disconnect()
       orbitControls.dispose()
+      forceLabel.texture.dispose()
       disposeScene(scene)
       renderer.dispose()
       renderer.forceContextLoss()
@@ -996,13 +1053,6 @@ export function MechanismScene({
       aria-label="Mechanism view"
       data-camera-view={cameraView}
     >
-      <div
-        ref={forceLabelRef}
-        className="mechanism-scene__force-label"
-        aria-hidden="true"
-      >
-        drive force
-      </div>
       {webglUnavailable && (
         <div className="mechanism-scene__fallback" role="status">
           3D view unavailable

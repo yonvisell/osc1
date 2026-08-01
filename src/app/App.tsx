@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PlotStack } from '../charts/PlotStack'
 import { ControlsPanel } from '../controls/ControlsPanel'
 import { PresetStore, type Preset } from '../controls/presetStore'
+import { createCompositeCapture } from '../export/capture'
 import { BASE_CONFIG, type AppConfig } from '../physics/types'
 import { MechanismScene, type CameraView } from '../rendering/MechanismScene'
 import { BUILT_IN_PRESETS, cloneModel, clonePlots } from './builtInPresets'
@@ -41,6 +42,14 @@ function downloadBlob(blob: Blob, filename: string): void {
   anchor.download = filename
   anchor.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+function mechanismCanvas(): HTMLCanvasElement | null {
+  return document.querySelector<HTMLCanvasElement>('.mechanism-scene canvas')
+}
+
+function selectedPlotCanvases(): HTMLCanvasElement[] {
+  return Array.from(document.querySelectorAll<HTMLCanvasElement>('.plot-dock .canvas-plot'))
 }
 
 export default function App() {
@@ -156,53 +165,101 @@ export default function App() {
     }
   }, [presetStore, showPresetStatus])
 
-  const exportImage = useCallback(() => {
-    const canvas = document.querySelector<HTMLCanvasElement>('.mechanism-scene canvas')
-    if (!canvas) {
+  const exportImage = useCallback((withPlots: boolean) => {
+    const scene = mechanismCanvas()
+    if (!scene) {
       setCaptureStatus('image unavailable')
       return
     }
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        setCaptureStatus('image unavailable')
-        return
-      }
-      downloadBlob(blob, 'oscillator-view.png')
-      setCaptureStatus('image exported')
-    }, 'image/png')
+    const composite = withPlots ? createCompositeCapture(scene, selectedPlotCanvases()) : null
+    if (withPlots && !composite) {
+      setCaptureStatus('plots unavailable')
+      return
+    }
+    const canvas = composite?.canvas ?? scene
+    window.requestAnimationFrame(() => {
+      composite?.draw()
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          setCaptureStatus('image unavailable')
+          return
+        }
+        downloadBlob(blob, withPlots ? 'oscillator-view-with-plots.png' : 'oscillator-view.png')
+        setCaptureStatus(withPlots ? 'image + plots exported' : 'image exported')
+      }, 'image/png')
+    })
   }, [])
 
-  const exportMovie = useCallback(() => {
+  const exportMovie = useCallback((withPlots: boolean) => {
     if (recordingMovie) return
-    const canvas = document.querySelector<HTMLCanvasElement>('.mechanism-scene canvas')
-    if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    const scene = mechanismCanvas()
+    if (!scene || typeof scene.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
       setCaptureStatus('movie unavailable')
       return
     }
-    const stream = canvas.captureStream(30)
-    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-      .find((candidate) => MediaRecorder.isTypeSupported(candidate))
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+    const composite = withPlots ? createCompositeCapture(scene, selectedPlotCanvases()) : null
+    if (withPlots && !composite) {
+      setCaptureStatus('plots unavailable')
+      return
+    }
+    const canvas = composite?.canvas ?? scene
+    let animationFrame = 0
+    if (composite) {
+      const draw = () => {
+        composite.draw()
+        animationFrame = window.requestAnimationFrame(draw)
+      }
+      draw()
+    }
+
+    let stream: MediaStream
+    let recorder: MediaRecorder
+    try {
+      stream = canvas.captureStream(30)
+      const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+        .find((candidate) => MediaRecorder.isTypeSupported(candidate))
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+    } catch {
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+      setCaptureStatus('movie failed')
+      return
+    }
     const chunks: Blob[] = []
+    let failed = false
+    const finishCapture = () => {
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+      stream.getTracks().forEach((track) => track.stop())
+    }
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data)
     }
     recorder.onerror = () => {
-      stream.getTracks().forEach((track) => track.stop())
+      failed = true
+      finishCapture()
       setRecordingMovie(false)
       setCaptureStatus('movie failed')
     }
     recorder.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop())
-      if (chunks.length > 0) {
-        downloadBlob(new Blob(chunks, { type: recorder.mimeType || 'video/webm' }), 'oscillator-view.webm')
-        setCaptureStatus('movie exported')
-      } else setCaptureStatus('movie failed')
+      finishCapture()
+      if (!failed && chunks.length > 0) {
+        downloadBlob(
+          new Blob(chunks, { type: recorder.mimeType || 'video/webm' }),
+          withPlots ? 'oscillator-view-with-plots.webm' : 'oscillator-view.webm',
+        )
+        setCaptureStatus(withPlots ? 'movie + plots exported' : 'movie exported')
+      } else if (!failed) setCaptureStatus('movie failed')
       setRecordingMovie(false)
     }
-    recorder.start(250)
+    try {
+      recorder.start(250)
+    } catch {
+      failed = true
+      finishCapture()
+      setCaptureStatus('movie failed')
+      return
+    }
     setRecordingMovie(true)
-    setCaptureStatus('recording')
+    setCaptureStatus(withPlots ? 'recording with plots' : 'recording')
     window.setTimeout(() => {
       if (recorder.state !== 'inactive') recorder.stop()
     }, movieDurationS * 1000)
@@ -292,8 +349,10 @@ export default function App() {
             onPresetExport={exportPresets}
             onPresetImport={(file) => void importPresets(file)}
             onMovieDuration={setMovieDurationS}
-            onExportImage={exportImage}
-            onExportMovie={exportMovie}
+            onExportImage={() => exportImage(false)}
+            onExportImageWithPlots={() => exportImage(true)}
+            onExportMovie={() => exportMovie(false)}
+            onExportMovieWithPlots={() => exportMovie(true)}
           />
         ) : (
           <button type="button" className="controls-restore" onClick={() => setControlsOpen(true)} aria-label="Open controls">

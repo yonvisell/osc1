@@ -282,7 +282,9 @@ interface ControlsPanelProps {
   onPresetImport: (file: File) => void
   onMovieDuration: (durationS: number) => void
   onExportImage: () => void
+  onExportImageWithPlots: () => void
   onExportMovie: () => void
+  onExportMovieWithPlots: () => void
 }
 
 export function ControlsPanel({
@@ -316,7 +318,9 @@ export function ControlsPanel({
   onPresetImport,
   onMovieDuration,
   onExportImage,
+  onExportImageWithPlots,
   onExportMovie,
+  onExportMovieWithPlots,
 }: ControlsPanelProps) {
   const updateMechanical = (patch: Partial<AppConfig['mechanical']>) =>
     onConfig({ ...config, mechanical: { ...config.mechanical, ...patch } })
@@ -504,7 +508,9 @@ export function ControlsPanel({
           <RangeField label="movie duration" value={movieDurationS} min={1} max={30} step={1} unit="s" digits={0} onChange={onMovieDuration} />
           <div className="export-row">
             <button type="button" onClick={onExportImage}>export image</button>
-            <button type="button" disabled={recordingMovie} onClick={onExportMovie}>{recordingMovie ? 'recording…' : 'export movie'}</button>
+            <button type="button" onClick={onExportImageWithPlots}>image with plots</button>
+            <button type="button" disabled={recordingMovie} onClick={onExportMovie}>export movie</button>
+            <button type="button" disabled={recordingMovie} onClick={onExportMovieWithPlots}>movie with plots</button>
           </div>
           <span className="micro-status" role="status">{captureStatus}</span>
         </section>

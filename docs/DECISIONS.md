@@ -141,3 +141,10 @@
 **Supersedes:** D-017 only for the two-button transport arrangement; bounded perspective orbit remains active.  
 **Decision:** Supply twelve validated built-in cases: ten sinusoidal, one periodic-burst, and one repeating-sweep configuration. Replace separate scene play/pause controls with one state-dependent button, move “reset state” above the readme, and render the deterministic LRA particles in light blue as an always-legible didactic overlay when enabled.  
 **Rationale:** A bounded catalog exposes useful response regimes without inviting unstable combinations, while the revised controls and current overlay improve recognition without adding panels or runtime dependencies.
+
+## D-024 — Unified marker and plot-inclusive exports
+
+**Date:** 2026-08-01
+**Supersedes:** D-014 for the available export compositions and D-022 only for zero-crossing label visibility.
+**Decision:** Render the “drive force” label as a screen-scaled WebGL sprite on the same capturable surface as the open arrow. Keep the label visible whenever its view toggle is enabled, while suppressing only the degenerate arrow near zero force. Retain scene-only PNG/WebM export and add PNG/WebM composition of the scene plus every currently selected plot. The composite crops only the lower 16% of the scene surface, leaves the live layout unchanged, places a one-pixel separator before each plot, and limits output width to 1920 px.
+**Rationale:** One rendered marker source makes browser, PNG, and WebM output agree. Export-only cropping removes unused lower scene margin without changing camera framing or risking regressions in the interactive layout.

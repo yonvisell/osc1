@@ -635,26 +635,6 @@ input[type='checkbox'] {
   fill: currentColor;
 }
 
-.mechanism-scene__force-label {
-  position: absolute;
-  z-index: 2;
-  padding: 0 2px;
-  transform: translate(-50%, -155%);
-  background: transparent;
-  color: #202020;
-  font-size: 9px;
-  font-weight: 500;
-  line-height: 13px;
-  opacity: 0;
-  pointer-events: none;
-  white-space: nowrap;
-  text-shadow: 0 0 2px #f8f8f8, 0 0 2px #f8f8f8;
-}
-
-.app-frame[data-representation='minimal'] .mechanism-scene__force-label {
-  font-size: 9.5px;
-}
-
 .mechanism-scene__fallback {
   display: grid;
   place-items: center;
